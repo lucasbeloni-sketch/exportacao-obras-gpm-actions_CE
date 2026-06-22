@@ -1,0 +1,33 @@
+{
+  "baseUrl": "https://sirtecce.gpm.srv.br/",
+
+  "_comentario_url": "Tela Exportacao Dados Obras (Obras Eletricas > Relatorios > Exportacao Dados Obras). URL direta a CONFIRMAR no inspect; se a URL direta nao abrir a tela, navegue pelo menu e ajuste obrasUrl aqui.",
+  "obrasUrl": "https://sirtecce.gpm.srv.br/ci/ObrasEletricas/ExportacaoDadosObras",
+
+  "destFolderId": "1sRQT_dhvbL5bl4yHvJazsD5GTeqFQoRD",
+  "timezone": "America/Sao_Paulo",
+  "zipPattern": "exporta_dados_obras_detalhado",
+  "minLinhasDados": 1,
+
+  "_comentario_export": "Obras exporta clicando no botao verde 'Detalhado' (NAO CSV/Atividades/Materiais/Nao Conformidades/Imprimir). Baixa zip exporta_dados_obras_detalhado_<user>_<aaaa-mm-dd-hh-mm>.zip. O codigo arma listener de download (page + popup) e clica. Se virar form-submit p/ endpoint (como a Consulta), preencha exportAction/exportFormId.",
+  "exportButtonText": "Detalhado",
+  "exportAction": null,
+  "exportFormId": null,
+
+  "_comentario_contratos": "Multi-selecao: TODOS numa busca so -> um unico arquivo mm.aaaa.csv com todos os contratos dentro (cada linha tem coluna Contrato). Sem prefixo no nome (difere da Consulta). Adicione novos contratos aqui conforme liberados.",
+  "contratos": [
+    { "dropdown": "JA10188071/2026_SOC_SOT" }
+  ],
+
+  "_comentario_selectors": "Override sobre a heuristica do codigo. Login confirmado no repo irmao (mesma plataforma). Os de dentro da tela Exportacao Dados Obras (data inicial/final, contrato, pesquisar, Detalhado) precisam de uma rodada de inspect.",
+  "selectors": {
+    "loginUser": "#idLogin",
+    "loginPass": "#idSenha",
+    "loginSubmit": "button:has-text('Entrar')",
+    "dataServicoInicio": null,
+    "dataServicoFinal": null,
+    "contratoDropdown": null,
+    "pesquisar": null,
+    "exportarDetalhado": null
+  }
+}

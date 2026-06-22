@@ -1,0 +1,76 @@
+// Orquestrador: login -> baixar Exportacao Dados Obras (1 busca, todos os
+// contratos) -> extrair -> enviar UM arquivo mm.aaaa.csv ao Drive.
+// Roda igual local e no GitHub Actions. Headless por padrao; HEADED=1 abre o
+// browser visivel (debug local). DRY_RUN=1 baixa mas nao envia ao Drive.
+
+const { chromium } = require("playwright");
+const cfg = require("../config.json");
+const { login, baixarObras, dump } = require("./gpm");
+const { uploadCsv } = require("./drive");
+const { mesAnoVigente } = require("./util");
+
+// Retenta fn ate `tentativas` vezes (GPM e flaky). Loga cada tentativa.
+async function comRetry(fn, label, tentativas = 2) {
+  let err;
+  for (let i = 1; i <= tentativas; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      err = e;
+      if (i < tentativas) console.warn(`[run] ${label}: tentativa ${i}/${tentativas} falhou (${e.message}); tentando de novo...`);
+    }
+  }
+  throw err;
+}
+
+(async () => {
+  const headless = !process.env.HEADED;
+  const dryRun = !!process.env.DRY_RUN;
+  const mesAno = mesAnoVigente(cfg.timezone);
+  console.log(`[run] mes vigente=${mesAno} | headless=${headless} | dryRun=${dryRun} | contratos=${cfg.contratos.length}`);
+
+  const browser = await chromium.launch({ headless });
+  const context = await browser.newContext({ acceptDownloads: true });
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+
+  let resultado = null;
+  let falhou = false;
+  try {
+    await login(page, cfg);
+
+    const { buffer, md5, bytes, linhas, nomeFinal } = await comRetry(
+      () => baixarObras(page, cfg, mesAno),
+      "exportacao obras"
+    );
+
+    // Guard anti-clobber: nao sobrescrever o arquivo do mes com um CSV vazio
+    // (so cabecalho) — provavel glitch/filtro errado do GPM.
+    const minLinhas = cfg.minLinhasDados ?? 1;
+    if (linhas < minLinhas) {
+      throw new Error(`CSV com ${linhas} linha(s) de dados (< minimo ${minLinhas}). NAO sobrescrevo o arquivo do mes (provavel glitch do GPM).`);
+    }
+
+    if (dryRun) {
+      console.log(`[run] DRY_RUN: ${nomeFinal} (${bytes} bytes, ${linhas} linhas) NAO enviado ao Drive.`);
+      resultado = { nomeFinal, md5, bytes, acao: "dry-run" };
+    } else {
+      const r = await uploadCsv(buffer, nomeFinal, cfg);
+      resultado = { nomeFinal, md5, bytes, acao: r.acao };
+    }
+  } catch (e) {
+    falhou = true;
+    console.error(`[run] ERRO: ${e.message}`);
+    await dump(page, "erro-fatal");
+  } finally {
+    await browser.close();
+  }
+
+  console.log("\n=== Resumo ===");
+  if (resultado) console.log(`  ${resultado.nomeFinal}: ${resultado.acao} (${resultado.bytes} bytes, md5=${resultado.md5})`);
+  if (falhou || !resultado) {
+    console.error("[run] terminou COM falhas.");
+    process.exit(1);
+  }
+  console.log("[run] terminou OK.");
+})();
