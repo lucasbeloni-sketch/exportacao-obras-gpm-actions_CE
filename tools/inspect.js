@@ -34,18 +34,19 @@ const { login, dump } = require("../src/gpm");
     }
   }
 
-  // Vai pra tela de Obras e pega o frame.
+  // Vai pra tela de Obras. Pode vir dentro do iframe (#frameTelasGPM) ou crua na
+  // propria pagina — enumera o root que existir.
   console.log(`[inspect] indo para ${cfg.obrasUrl} ...`);
   await page.goto(cfg.obrasUrl, { waitUntil: "domcontentloaded" });
-  const iframeEl = await page.waitForSelector("#frameTelasGPM", { timeout: 20000 }).catch(() => null);
-  if (!iframeEl) {
-    await dump(page, "inspect-02-sem-iframe");
-    console.warn("[inspect] iframe #frameTelasGPM nao apareceu — a URL obrasUrl pode estar errada. Veja o screenshot e ajuste config.json.");
-    await browser.close();
-    return;
+  let frame = page;
+  const iframeEl = await page.waitForSelector("#frameTelasGPM", { timeout: 8000 }).catch(() => null);
+  if (iframeEl) {
+    frame = await iframeEl.contentFrame();
+    await frame.waitForLoadState("domcontentloaded").catch(() => {});
+    console.log("[inspect] tela dentro do iframe #frameTelasGPM.");
+  } else {
+    console.log("[inspect] sem iframe — enumerando a propria pagina.");
   }
-  const frame = await iframeEl.contentFrame();
-  await frame.waitForLoadState("domcontentloaded").catch(() => {});
   await page.waitForTimeout(5000);
   await dump(page, "inspect-03-obras");
   try {

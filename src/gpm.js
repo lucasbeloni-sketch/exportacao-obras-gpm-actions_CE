@@ -86,6 +86,22 @@ async function login(page, cfg) {
     return;
   }
   if (!user || !pass) {
+    // Sem creds: em modo visivel (HEADED), espera login manual (debug local).
+    // Em headless/CI, falha — la o login tem que ser automatico.
+    if (process.env.HEADED) {
+      console.log("[login] sem GPM_USER/GPM_PASS — FACA O LOGIN MANUAL na janela (ate 120s)...");
+      try {
+        await page.waitForFunction(
+          () => !document.querySelector("#idSenha, input[type=password]") ||
+                !document.querySelector("#idSenha, input[type=password]").offsetParent,
+          { timeout: 120000 }
+        );
+      } catch (_) {}
+      if (await estaLogado(page)) {
+        console.log("[login] login manual detectado.");
+        return;
+      }
+    }
     await dump(page, "login-sem-credenciais");
     throw new Error("Tela de login detectada mas faltam GPM_USER/GPM_PASS no ambiente.");
   }
@@ -122,113 +138,82 @@ async function login(page, cfg) {
   console.log("[login] autenticado com sucesso.");
 }
 
-// Abre a Exportacao Dados Obras e devolve o Frame do iframe onde a tela vive.
+// Abre a Exportacao Dados Obras e devolve o "root" onde a tela vive: o Frame do
+// iframe (#frameTelasGPM) se houver, ou a propria Page (a .php pode vir crua,
+// sem o shell). Ambos suportam locator/evaluate/getByRole/waitForFunction.
 async function abrirExportacao(page, cfg) {
   await page.goto(cfg.obrasUrl, { waitUntil: "domcontentloaded" });
-  const iframeEl = await page.waitForSelector(FRAME_SEL, { timeout: 20000 });
-  const frame = await iframeEl.contentFrame();
-  if (!frame) throw new Error("iframe #frameTelasGPM nao tem contentFrame.");
-  await frame.waitForLoadState("domcontentloaded").catch(() => {});
+  let root = page;
+  const iframeEl = await page.waitForSelector(FRAME_SEL, { timeout: 8000 }).catch(() => null);
+  if (iframeEl) {
+    const frame = await iframeEl.contentFrame();
+    if (frame) {
+      await frame.waitForLoadState("domcontentloaded").catch(() => {});
+      root = frame;
+      console.log("[gpm] tela carregada DENTRO do iframe #frameTelasGPM.");
+    }
+  } else {
+    console.log("[gpm] sem iframe — operando na propria pagina (.php crua).");
+  }
   // Confirma que a tela certa carregou (botao Pesquisar / titulo / campo Data Servico).
-  await primeiroVisivel(frame, [
+  await primeiroVisivel(root, [
     cfg.selectors.pesquisar,
-    (f) => f.getByRole("button", { name: /Pesquisar/i }),
+    (r) => r.getByRole("button", { name: /Pesquisar/i }),
     "text=/Exporta[cç][aã]o\\s+Dados\\s+Obras/i",
     "text=/Data\\s+Servi[cç]o/i",
   ], { timeout: 20000 });
-  console.log("[gpm] Exportacao Dados Obras aberta (dentro do iframe).");
-  return frame;
+  console.log("[gpm] Exportacao Dados Obras aberta.");
+  return root;
 }
 
-// Garante que o calendario flatpickr aberto mostra ano/mes alvo (mes 1-12).
-async function ajustarMesAnoCalendario(cal, ano, mes) {
-  for (let i = 0; i < 24; i++) {
-    const atual = await cal.evaluate((el) => {
-      const sel = el.querySelector(".flatpickr-monthDropdown-months");
-      const yr = el.querySelector(".numInput.cur-year");
-      return { m: sel ? sel.selectedIndex + 1 : null, y: yr ? Number(yr.value) : null };
-    }).catch(() => ({ m: null, y: null }));
-    if (atual.m == null || atual.y == null) return;
-    const diff = (ano - atual.y) * 12 + (mes - atual.m);
-    if (diff === 0) return;
-    const btn = diff > 0 ? ".flatpickr-next-month" : ".flatpickr-prev-month";
-    await cal.locator(btn).click();
-    await sleep(150);
-  }
+// Page subjacente de um root (Frame tem .page(); Page e ela mesma).
+function paginaDe(root) {
+  return typeof root.page === "function" ? root.page() : root;
 }
 
 // Seta um campo de Data Servico (qual = "inicial" | "final") para a parte
-// {ano,mes,dia}. Caminho preferido: API do flatpickr no input correto; fallback:
-// abre o calendario e clica no dia. Diferencia inicial/final por classe
-// (data_inicial/data_final) e placeholder (inicio / ate|fim|final).
+// {ano,mes,dia}. Os campos sao inputs de texto MASCARADOS (classe "data", id
+// data_inicial / data_final) — NAO flatpickr. Preenchemos a string dd/mm/aaaa;
+// se a mascara nao aceitar o fill, setamos o value via JS e disparamos eventos.
 async function setData(frame, cfg, qual, parte) {
-  const { ano, mes, dia } = parte;
   const ehFinal = qual === "final";
-  const overrideSel = ehFinal ? cfg.selectors.dataServicoFinal : cfg.selectors.dataServicoInicio;
+  const id = ehFinal ? "data_final" : "data_inicial";
+  const sel = (ehFinal ? cfg.selectors.dataServicoFinal : cfg.selectors.dataServicoInicio) || `#${id}`;
+  const valor = fmtBR(parte); // dd/mm/aaaa
 
-  // Espera flatpickr inicializar (no CI a JS pode demorar mais que a tela aparecer).
-  await frame.waitForFunction(() =>
-    [...document.querySelectorAll("input")].some((i) => i._flatpickr),
-    { timeout: 25000 }
-  ).catch(() => {});
-
-  // 1) API do flatpickr. Acha o input do campo certo e seta a data.
-  const r = await frame.evaluate(({ ano, mes, dia, ehFinal }) => {
-    const inputs = [...document.querySelectorAll("input")];
-    const comFp = inputs.filter((i) => i._flatpickr);
-    const cls = (i) => (i.className || "").toLowerCase();
-    const ph = (i) => (i.placeholder || "").toLowerCase();
-    const ehInicio = (i) => /data_inicial/.test(cls(i)) || /in[ií]cio|inicial/.test(ph(i));
-    const ehFinalFn = (i) => /data_final/.test(cls(i)) || /\bat[eé]\b|final|fim/.test(ph(i));
-    let el;
-    if (ehFinal) {
-      el = comFp.find(ehFinalFn) || (comFp.length > 1 ? comFp[1] : null);
-    } else {
-      el = comFp.find(ehInicio) || comFp[0];
-    }
-    if (!el) {
-      return {
-        ok: false, total: inputs.length, comFp: comFp.length,
-        amostra: comFp.map((i) => ({ cls: cls(i).slice(0, 50), ph: ph(i), type: i.type })),
-      };
-    }
-    el._flatpickr.setDate(new Date(ano, mes - 1, dia), true);
-    return { ok: true, valor: el.value, cls: cls(el).slice(0, 50), instancias: comFp.length };
-  }, { ano, mes, dia, ehFinal });
-
-  if (r.ok) {
-    await sleep(350);
-    console.log(`[gpm] Data Servico ${qual} = ${fmtBR(parte)} via API (valor: ${r.valor}; ${r.instancias} flatpickrs).`);
-    return;
-  }
-
-  // 2) Fallback: calendario (UI).
-  console.warn(`[gpm] flatpickr API indisponivel p/ ${qual} (inputs=${r.total}, comFp=${r.comFp}). Diag: ${JSON.stringify(r.amostra)}. Tentando calendario...`);
-  const phRe = ehFinal ? /at[eé]|final|fim/i : /in[ií]cio|inicial/i;
-  const campo = await primeiroVisivel(frame, [
-    overrideSel,
-    ehFinal ? "input.flatpickr-input[placeholder*='té' i]" : "input.flatpickr-input[placeholder*='ício' i]",
-    (f) => f.getByPlaceholder(phRe),
-    `input.red-border-data_${ehFinal ? "final" : "inicial"}`,
-  ]);
-  await campo.scrollIntoViewIfNeeded().catch(() => {});
-  await campo.click();
-  const cal = frame.locator(".flatpickr-calendar.open").first();
+  const campo = frame.locator(sel).first();
   try {
-    await cal.waitFor({ state: "visible", timeout: 8000 });
+    await campo.waitFor({ state: "visible", timeout: 20000 });
   } catch (e) {
-    await dump(frame.page(), `data-${qual}-falha`);
-    throw new Error(`Data Servico ${qual}: nem API nem calendario disponiveis (${e.message})`);
+    await dump(paginaDe(frame), `data-${qual}-falha`);
+    throw new Error(`Data Servico ${qual}: campo ${sel} nao apareceu (${e.message})`);
   }
-  await ajustarMesAnoCalendario(cal, ano, mes);
-  const diaLoc = cal
-    .locator('.flatpickr-day:not(.prevMonthDay):not(.nextMonthDay):not(.flatpickr-disabled)', { hasText: new RegExp(`^${dia}$`) })
-    .first();
-  await diaLoc.click();
-  await frame.locator("body").click({ position: { x: 4, y: 4 } }).catch(() => {});
-  await sleep(350);
-  const valor = await campo.inputValue().catch(() => "");
-  console.log(`[gpm] Data Servico ${qual} = ${fmtBR(parte)} via calendario (valor: ${valor}).`);
+  await campo.scrollIntoViewIfNeeded().catch(() => {});
+
+  // 1) fill (a mascara normalmente aceita a string ja formatada).
+  await campo.click().catch(() => {});
+  await campo.fill("").catch(() => {});
+  await campo.fill(valor).catch(() => {});
+  let lido = await campo.inputValue().catch(() => "");
+
+  // 2) fallback: seta value via JS e dispara eventos que a mascara escuta.
+  if (lido !== valor) {
+    lido = await campo.evaluate((el, v) => {
+      el.value = v;
+      for (const t of ["input", "keyup", "change", "blur"]) {
+        el.dispatchEvent(new Event(t, { bubbles: true }));
+      }
+      return el.value;
+    }, valor).catch(() => lido);
+  }
+  await sleep(250);
+  lido = await campo.inputValue().catch(() => lido);
+
+  if (lido !== valor) {
+    await dump(paginaDe(frame), `data-${qual}-falha`);
+    throw new Error(`Data Servico ${qual}: esperava "${valor}" mas o campo #${id} ficou "${lido}".`);
+  }
+  console.log(`[gpm] Data Servico ${qual} = ${valor} (campo #${id}).`);
 }
 
 // Le os contratos selecionados do <select> nativo (#contrato), que e o que o
@@ -241,70 +226,33 @@ async function lerContratosSelecionados(frame) {
   });
 }
 
-// Seleciona UM contrato no widget Choices.js (#contrato), multi-selecao.
-// Abre, filtra por token curto (a busca fuzzy descarta a string completa),
-// Enter, e confirma pelo <select> nativo. Mesmo padrao da irma, mas aqui o
-// widget acumula chips (multi) — chamamos uma vez por contrato.
-async function selecionarUmContrato(frame, contrato) {
-  const wrap = frame.locator('div.choices:has(#contrato)').first();
-  const inner = wrap.locator(".choices__inner").first();
-  const busca = wrap.locator("input.choices__input--cloned").first();
-  const token = contrato.search
-    || (contrato.dropdown.match(/\d{5,}/) || [])[0]
-    || contrato.dropdown.slice(0, 6);
-  const alvo = contrato.dropdown.slice(0, 10);
-
-  await inner.waitFor({ state: "visible", timeout: 20000 }).catch(() => {});
-  await wrap.scrollIntoViewIfNeeded().catch(() => {});
-
-  for (let i = 0; i < 3; i++) {
-    const aberto = await wrap.evaluate((el) => el.classList.contains("is-open")).catch(() => false);
-    if (aberto) break;
-    await inner.click({ force: true }).catch(() => {});
-    await sleep(400);
-  }
-
-  if (await busca.isVisible().catch(() => false)) {
-    await busca.fill(token);
-    await sleep(900);
-    await busca.press("Enter").catch(() => {});
-    await sleep(400);
-  }
-
-  let selecionados = await lerContratosSelecionados(frame);
-  let achou = selecionados.some((o) => o.text.includes(alvo));
-
-  // Fallback: clica direto na opcao do dropdown.
-  if (!achou) {
-    const opcao = frame
-      .locator("#contrato")
-      .locator("xpath=ancestor::div[contains(@class,'choices')][1]")
-      .locator('.choices__list[role="listbox"] .choices__item--choice', { hasText: contrato.dropdown })
-      .first();
-    await opcao.click({ timeout: 8000 }).catch(() => {});
-    await sleep(400);
-    selecionados = await lerContratosSelecionados(frame);
-    achou = selecionados.some((o) => o.text.includes(alvo));
-  }
-
-  if (!achou) {
-    await dump(frame.page(), `contrato-falha-${(contrato.dropdown || "x").replace(/\W+/g, "_")}`);
-    throw new Error(`Contrato "${contrato.dropdown}" nao selecionado. Selecionados: ${JSON.stringify(selecionados)}`);
-  }
-  console.log(`[gpm] contrato selecionado: ${contrato.dropdown} (total na tela: ${selecionados.length}).`);
-}
-
-// Seleciona TODOS os contratos da config numa unica rodada.
+// Seleciona TODOS os contratos da config no <select multiple> nativo (#contrato).
+// O select nativo fica ESCONDIDO atras de um widget visual (tipo Chosen), entao
+// selectOption do Playwright nao funciona (element not visible). Mas o SUBMIT usa
+// o select nativo — entao marcamos as opcoes direto via JS (por substring) e
+// disparamos change pra o widget e a logica dependente (ex.: carregar obras[]).
 async function selecionarContratos(frame, cfg) {
-  for (const contrato of cfg.contratos) {
-    await selecionarUmContrato(frame, contrato);
-  }
+  const sel = cfg.selectors.contratoDropdown || "#contrato";
+  await frame.locator(sel).first().waitFor({ state: "attached", timeout: 20000 });
+  const labels = cfg.contratos.map((c) => c.dropdown);
+
+  await frame.evaluate(({ sel, labels }) => {
+    const el = document.querySelector(sel);
+    if (!el) return;
+    for (const opt of el.options) {
+      if (labels.some((l) => opt.text.includes(l) || opt.value === l)) opt.selected = true;
+    }
+    for (const t of ["input", "change"]) el.dispatchEvent(new Event(t, { bubbles: true }));
+  }, { sel, labels });
+  await sleep(500);
+
   const selecionados = await lerContratosSelecionados(frame);
-  if (selecionados.length < cfg.contratos.length) {
-    await dump(frame.page(), "contratos-incompletos");
-    throw new Error(`Selecionei ${selecionados.length} de ${cfg.contratos.length} contratos esperados.`);
+  const faltando = labels.filter((l) => !selecionados.some((o) => o.text.includes(l) || o.value === l));
+  if (faltando.length) {
+    await dump(paginaDe(frame), "contratos-incompletos");
+    throw new Error(`Contratos nao selecionados: ${faltando.join(", ")}. Selecionados: ${JSON.stringify(selecionados)}`);
   }
-  console.log(`[gpm] ${selecionados.length} contrato(s) selecionado(s) no total.`);
+  console.log(`[gpm] ${selecionados.length} contrato(s) selecionado(s): ${selecionados.map((o) => o.text).join("; ")}`);
 }
 
 async function pesquisar(frame, cfg) {

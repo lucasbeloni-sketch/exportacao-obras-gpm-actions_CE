@@ -1,8 +1,8 @@
 {
   "baseUrl": "https://sirtecce.gpm.srv.br/",
 
-  "_comentario_url": "Tela Exportacao Dados Obras (Obras Eletricas > Relatorios > Exportacao Dados Obras). URL direta a CONFIRMAR no inspect; se a URL direta nao abrir a tela, navegue pelo menu e ajuste obrasUrl aqui.",
-  "obrasUrl": "https://sirtecce.gpm.srv.br/ci/ObrasEletricas/ExportacaoDadosObras",
+  "_comentario_url": "Link real do menu (achado no DOM do shell, 2026-06-22): PHP legado, carregado via a(url,...) dentro do iframe. goto direto pode vir SEM shell/iframe; o codigo trata os dois casos (opera no frame se existir, senao na propria pagina).",
+  "obrasUrl": "https://sirtecce.gpm.srv.br/gpm/geral/exporta_dados_obras.php",
 
   "destFolderId": "1sRQT_dhvbL5bl4yHvJazsD5GTeqFQoRD",
   "timezone": "America/Sao_Paulo",
@@ -19,15 +19,15 @@
     { "dropdown": "JA10188071/2026_SOC_SOT" }
   ],
 
-  "_comentario_selectors": "Override sobre a heuristica do codigo. Login confirmado no repo irmao (mesma plataforma). Os de dentro da tela Exportacao Dados Obras (data inicial/final, contrato, pesquisar, Detalhado) precisam de uma rodada de inspect.",
+  "_comentario_selectors": "Calibrado via inspect 2026-06-22 (tela vem SEM iframe; datas sao inputs texto mascarados, NAO flatpickr; contrato e select multiple nativo). exportarDetalhado ainda null: o botao Detalhado so aparece apos Pesquisar — o codigo o acha por texto em runtime; preencha aqui se precisar fixar.",
   "selectors": {
     "loginUser": "#idLogin",
     "loginPass": "#idSenha",
     "loginSubmit": "button:has-text('Entrar')",
-    "dataServicoInicio": null,
-    "dataServicoFinal": null,
-    "contratoDropdown": null,
-    "pesquisar": null,
+    "dataServicoInicio": "#data_inicial",
+    "dataServicoFinal": "#data_final",
+    "contratoDropdown": "#contrato",
+    "pesquisar": "input[type=submit][value='Pesquisar']",
     "exportarDetalhado": null
   }
 }
