@@ -268,6 +268,15 @@ async function pesquisar(frame, cfg) {
   console.log("[gpm] Pesquisa concluida.");
 }
 
+// Detecta busca sem resultados. O GPM injeta, so quando zero registros, um
+// script inline `geraAlert('warning', 'Nenhum registro encontrado!')` no HTML
+// do resultado. Sem resultados nao ha tabela nem botao "Detalhado" — exportar
+// seria impossivel. Dia sem obras (ex.: 1o do mes) e condicao normal, nao erro.
+async function buscaVazia(frame) {
+  const html = await frame.content().catch(() => "");
+  return /Nenhum registro encontrado/i.test(html);
+}
+
 // Dispara o export clicando no botao verde "Detalhado" e captura o download.
 // O Skill descreve um download normal pra pasta Downloads; aqui armamos o
 // listener de download (na page e em eventual popup) ANTES do clique e damos
@@ -275,28 +284,29 @@ async function pesquisar(frame, cfg) {
 // exportFormId no config (caminho alternativo abaixo). Salva em ./debug.
 async function exportarDetalhado(page, frame, cfg) {
   const ctx = page.context();
-  let onPage;
-  const viaPopup = new Promise((resolve) => {
-    onPage = (p) => p.waitForEvent("download", { timeout: 30000 }).then(resolve).catch(() => {});
-    ctx.on("page", onPage);
-  });
-  const viaPage = page.waitForEvent("download", { timeout: 32000 });
 
-  // Caminho alternativo: submit de form (se calibrado no config).
+  // Preparamos o disparo (lookup do botao ou submit de form) ANTES de armar os
+  // listeners de download. Se o botao nao existir (ex.: busca sem resultados),
+  // o erro sobe limpo sem deixar um page.waitForEvent("download") orfao
+  // rejeitando 32s depois — isso virava unhandledRejection e derrubava o
+  // processo inteiro (exit 1) no meio da tentativa de retry.
+  let dispararExport;
   if (cfg.exportAction && cfg.exportFormId) {
-    const sub = await frame.evaluate(({ action, formId }) => {
-      const form = document.getElementById(formId) || document.forms[formId];
-      if (!form) return { ok: false, reason: `form "${formId}" nao encontrado` };
-      form.action = action;
-      form.target = "_self";
-      form.submit();
-      return { ok: true };
-    }, { action: cfg.exportAction, formId: cfg.exportFormId });
-    if (!sub.ok) {
-      ctx.off("page", onPage);
-      await dumpFrame(frame, "export-sem-form");
-      throw new Error(`Export (form-submit): ${sub.reason}`);
-    }
+    // Caminho alternativo: submit de form (se calibrado no config).
+    dispararExport = async () => {
+      const sub = await frame.evaluate(({ action, formId }) => {
+        const form = document.getElementById(formId) || document.forms[formId];
+        if (!form) return { ok: false, reason: `form "${formId}" nao encontrado` };
+        form.action = action;
+        form.target = "_self";
+        form.submit();
+        return { ok: true };
+      }, { action: cfg.exportAction, formId: cfg.exportFormId });
+      if (!sub.ok) {
+        await dumpFrame(frame, "export-sem-form");
+        throw new Error(`Export (form-submit): ${sub.reason}`);
+      }
+    };
   } else {
     // Caminho padrao: clica no botao "Detalhado".
     const texto = cfg.exportButtonText || "Detalhado";
@@ -311,16 +321,26 @@ async function exportarDetalhado(page, frame, cfg) {
         `input[type=button][value*='${texto}' i]`,
       ], { timeout: 15000 });
     } catch (e) {
-      ctx.off("page", onPage);
       await dumpFrame(frame, "export-sem-botao");
       throw new Error(`Botao "${texto}" nao encontrado na tela de resultados: ${e.message}`);
     }
-    await botao.scrollIntoViewIfNeeded().catch(() => {});
-    await botao.click({ force: true }).catch(() => {});
+    dispararExport = async () => {
+      await botao.scrollIntoViewIfNeeded().catch(() => {});
+      await botao.click({ force: true }).catch(() => {});
+    };
   }
+
+  // Arma os listeners ANTES de disparar (o clique pode abrir um popup).
+  let onPage;
+  const viaPopup = new Promise((resolve) => {
+    onPage = (p) => p.waitForEvent("download", { timeout: 30000 }).then(resolve).catch(() => {});
+    ctx.on("page", onPage);
+  });
+  const viaPage = page.waitForEvent("download", { timeout: 32000 });
 
   let download;
   try {
+    await dispararExport();
     download = await Promise.race([viaPage, viaPopup]);
   } catch (e) {
     await dumpFrame(frame, "export-sem-download");
@@ -328,6 +348,7 @@ async function exportarDetalhado(page, frame, cfg) {
     throw new Error(`Acionei o export mas nenhum download veio em 30s. ${e.message}`);
   } finally {
     ctx.off("page", onPage);
+    viaPage.catch(() => {}); // se o race resolveu pelo popup, evita rejeicao orfa
   }
   if (!download) throw new Error("Export sem objeto de download (popup pode ter fechado).");
 
@@ -380,6 +401,11 @@ async function baixarObras(page, cfg, mesAno) {
   await setData(frame, cfg, "final", final);
   await selecionarContratos(frame, cfg);
   await pesquisar(frame, cfg);
+
+  if (await buscaVazia(frame)) {
+    console.log("[gpm] Nenhum registro encontrado para o periodo — nada a exportar.");
+    return { vazio: true };
+  }
 
   let zipPath;
   try {

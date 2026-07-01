@@ -39,10 +39,19 @@ async function comRetry(fn, label, tentativas = 2) {
   try {
     await login(page, cfg);
 
-    const { buffer, md5, bytes, linhas, nomeFinal } = await comRetry(
+    const r0 = await comRetry(
       () => baixarObras(page, cfg, mesAno),
       "exportacao obras"
     );
+
+    // Busca sem resultados (ex.: 1o do mes sem obras lancadas) e condicao
+    // normal, nao falha. Nada a enviar; encerra OK sem tocar no Drive.
+    if (r0.vazio) {
+      console.log("[run] nada a exportar (busca vazia). Encerrando OK sem enviar ao Drive.");
+      resultado = { nomeFinal: `${mesAno}.csv`, acao: "vazio-skip", bytes: 0, md5: "-" };
+      return; // finally fecha o browser; sai 0 (sem tocar no bloco de upload/exit)
+    }
+    const { buffer, md5, bytes, linhas, nomeFinal } = r0;
 
     // Guard anti-clobber: nao sobrescrever o arquivo do mes com um CSV vazio
     // (so cabecalho) — provavel glitch/filtro errado do GPM.
