@@ -9,7 +9,7 @@ GPM ──[exportacao]──> CSV mm.aaaa.csv na pasta Exporta_Obras (Drive)
      ──[precificacao stage1]──> BD_Precificacao + BANCO.csv
                           │
                           ▼
-     ──[precificacao stage2]──> planilhas por unidade
+     ──[precificacao stage2]──> planilha(s) por unidade (1 alvo hoje)
 ```
 
 A ligação entre os robôs é a pasta `Exporta_Obras` do Drive
@@ -27,8 +27,10 @@ anterior passar (é um único job com passos sequenciais).
   CSVs de `Exporta_Obras`, consolida (mantém AD/B/AK/AL/AN, descarta `cod_pep_obra`
   vazio, agrupa e soma), cola em `BD_Precificacao!A3:E` e grava/atualiza `BANCO.csv`.
 - **precificacao stage2** (`npm run stage2` → `stage2-unidades/compile.js`) — lê
-  `BD_Precificacao`, compila por unidade (filtros da coluna A em
-  `stage2-unidades/config.json`) e cola nas planilhas destino.
+  `BD_Precificacao`, compila por unidade (filtros da coluna A) e cola nas planilhas
+  destino. Cada unidade é um item de `alvos` em `stage2-unidades/config.json`
+  (`{ nome, destinoSpreadsheetId, filtros }`); hoje há **1 alvo** configurado
+  (`JuazeiroDoNorte`). Pra adicionar unidades, é só incluir novos itens nesse array.
 
 ## Estrutura
 
