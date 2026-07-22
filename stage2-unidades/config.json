@@ -1,0 +1,6 @@
+{
+  "abaDestino": "Precificacao_compilada",
+  "alvos": [
+    { "nome": "JuazeiroDoNorte", "destinoSpreadsheetId": "1-pTrlIfq4k11cH1rFSz4QOCAZ87ozRHAylcJqOAwRWQ", "filtros": ["JUAZEIRO DO NORTE"] }
+  ]
+}

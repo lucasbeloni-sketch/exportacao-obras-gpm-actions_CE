@@ -1,17 +1,21 @@
 {
   "name": "exportacao-obras-gpm-actions",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "commonjs",
-  "description": "Baixa o relatorio Exportacao Dados Obras do GPM CE (headless) e envia o CSV ao Google Drive.",
+  "description": "Pipeline headless: baixa a Exportacao Dados Obras do GPM CE para o Drive e, em seguida, consolida (stage1) e distribui por unidade (stage2) a Precificacao.",
   "scripts": {
     "start": "node src/baixar.js",
+    "stage1": "node stage1-gpm/compilar-gpm.js",
+    "stage2": "node stage2-unidades/compile.js",
+    "pipeline": "npm start && npm run stage1 && npm run stage2",
     "test": "node --test",
     "inspect": "node tools/inspect.js",
     "check": "node tools/check-drive.js"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",
+    "csv-parse": "^5.5.6",
     "googleapis": "^144.0.0",
     "playwright": "^1.49.0"
   }

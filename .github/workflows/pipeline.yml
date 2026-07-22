@@ -1,21 +1,21 @@
-name: Baixar Exportacao Dados Obras GPM
+name: Pipeline Exportacao + Precificacao GPM
 
 on:
   schedule:
-    - cron: "0 9 * * *"     # diario 09:00 UTC = 06:00 BRT. Ajuste se quiser.
+    - cron: "0 */6 * * *"   # a cada 6h (UTC). Ajuste se quiser.
   workflow_dispatch: {}      # botao manual na aba Actions
 
 permissions:
   contents: read
   issues: write              # pra abrir/comentar issue de falha
 
-# Evita 2 runs simultaneos (cron + manual) escrevendo o mesmo arquivo no Drive.
+# Evita 2 runs simultaneos (cron + manual) baixando/escrevendo ao mesmo tempo.
 concurrency:
-  group: baixar-exportacao-obras
+  group: pipeline-exportacao-precificacao
   cancel-in-progress: false
 
 jobs:
-  baixar:
+  pipeline:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -33,12 +33,25 @@ jobs:
       - name: Install Chromium (Playwright)
         run: npx playwright install --with-deps chromium
 
-      - name: Baixar relatorio e enviar ao Drive
+      # 1) Exportacao: login no GPM -> baixa a Exportacao Dados Obras -> sobe mm.aaaa.csv na pasta Exporta_Obras do Drive.
+      - name: Exportacao - baixa CSV e envia ao Drive
         run: npm start
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
           GPM_USER: ${{ secrets.GPM_USER }}
           GPM_PASS: ${{ secrets.GPM_PASS }}
+
+      # 2) Precificacao stage1: le os CSVs de Exporta_Obras -> consolida -> BD_Precificacao + BANCO.csv. So roda se a exportacao passou.
+      - name: Precificacao stage1 - consolida GPM
+        run: npm run stage1
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
+
+      # 3) Precificacao stage2: BD_Precificacao -> distribui nas planilhas por unidade. So roda se o stage1 passou.
+      - name: Precificacao stage2 - distribui por unidade
+        run: npm run stage2
+        env:
+          GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
 
       - name: Upload artefatos de debug (em caso de falha)
         if: failure()
@@ -49,21 +62,22 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Notifica falha: mantem 1 issue rolante (comenta se ja existe, senao abre).
   notify:
-    needs: baixar
+    needs: pipeline
     if: failure()
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v7
         with:
           script: |
-            const label = "exportacao-obras-falha";
+            const label = "pipeline-falha";
             const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const { owner, repo } = context.repo;
             const open = await github.rest.issues.listForRepo({ owner, repo, state: "open", labels: label });
-            const body = `Download da Exportacao Dados Obras falhou no run ${context.runId}.\n\nLog: ${url}\n\nO CSV do mes pode estar desatualizado ate o proximo run dar certo. Baixe os artefatos de debug do run pra ver os screenshots.`;
+            const body = `Pipeline Exportacao + Precificacao falhou no run ${context.runId}.\n\nLog: ${url}\n\nSe a exportacao caiu, o CSV do mes pode estar desatualizado; se caiu no stage1/stage2, as planilhas podem estar desatualizadas ate o proximo run dar certo. Baixe os artefatos de debug do run pra ver os screenshots.`;
             if (open.data.length) {
               await github.rest.issues.createComment({ owner, repo, issue_number: open.data[0].number, body });
             } else {
-              await github.rest.issues.create({ owner, repo, title: "Exportacao Dados Obras GPM falhando", body, labels: [label] });
+              await github.rest.issues.create({ owner, repo, title: "Pipeline Exportacao + Precificacao GPM falhando", body, labels: [label] });
             }

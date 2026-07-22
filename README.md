@@ -1,109 +1,115 @@
-# Exportacao Dados Obras GPM — download automatico (GitHub Actions)
+# Pipeline Exportacao + Precificacao GPM (GitHub Actions)
 
-Versao headless e autonoma da Skill `baixar-exportacao-obras-gpm`. Baixa o
-relatorio **Exportacao Dados Obras** do GPM CE (`https://sirtecce.gpm.srv.br/`,
-Obras Eletricas > Relatorios > Exportacao Dados Obras) e envia o CSV — renomeado
-`mm.aaaa.csv` — para a pasta `Exporta_Obras` no Google Drive, sobrescrevendo o
-arquivo do mes. Irmao do repo `consulta-servico-gpm-actions` (mesma stack).
+Dois robôs unidos num único workflow encadeado, tudo em Node. Numa rodada, na ordem:
 
-## O que mudou em relacao a Skill
+```
+GPM ──[exportacao]──> CSV mm.aaaa.csv na pasta Exporta_Obras (Drive)
+                          │
+                          ▼
+     ──[precificacao stage1]──> BD_Precificacao + BANCO.csv
+                          │
+                          ▼
+     ──[precificacao stage2]──> planilhas por unidade
+```
 
-| Skill (Claude Desktop) | Aqui (Actions) |
-|---|---|
-| Login **manual** no Chrome | Login automatico via `GPM_USER`/`GPM_PASS` (secrets) |
-| **Claude in Chrome** clicando na UI | **Playwright headless** replicando os cliques |
-| Grava no **Drive Desktop** (G:) via ferramenta Write | Sobe pela **Drive API** (service account) na mesma pasta |
-| BOM + Write verbatim + md5 | Sobe os **bytes crus** extraidos do `.zip` (BOM intacto) |
-| Pergunta na virada de mes | Regra fixa: no dia 1, `inicial == final == 01` |
+A ligação entre os robôs é a pasta `Exporta_Obras` do Drive
+(`1sRQT_dhvbL5bl4yHvJazsD5GTeqFQoRD`): a exportação **escreve** o CSV do mês lá e
+o stage1 do precificação **lê** dessa mesma pasta. Cada etapa só roda se a
+anterior passar (é um único job com passos sequenciais).
 
-Pasta-destino: `1sRQT_dhvbL5bl4yHvJazsD5GTeqFQoRD` (Exporta_Obras).
+## Etapas
 
-## Diferencas vs o repo irmao (Consulta Servicos)
-
-- **Duas datas**: `inicial = dia 1 do mes`, `final = ontem (D-1)`. (Consulta so seta inicial.)
-- **Contrato multi-selecao**: todos numa unica busca -> **um** arquivo com todos dentro.
-- **Export**: clique no botao verde **"Detalhado"** (download normal), nao form-submit em popup.
-- **Nome**: `mm.aaaa.csv` (sem prefixo, um por mes). (Consulta: `PREFIXO - mm.aaaa.csv` por contrato.)
+- **exportacao** (`npm start` → `src/baixar.js`) — Playwright headless faz login no
+  GPM CE, baixa o relatório **Exportacao Dados Obras** (uma busca, todos os
+  contratos), extrai o CSV do `.zip` e sobe `mm.aaaa.csv` na pasta `Exporta_Obras`,
+  sobrescrevendo o arquivo do mês.
+- **precificacao stage1** (`npm run stage1` → `stage1-gpm/compilar-gpm.js`) — lê os
+  CSVs de `Exporta_Obras`, consolida (mantém AD/B/AK/AL/AN, descarta `cod_pep_obra`
+  vazio, agrupa e soma), cola em `BD_Precificacao!A3:E` e grava/atualiza `BANCO.csv`.
+- **precificacao stage2** (`npm run stage2` → `stage2-unidades/compile.js`) — lê
+  `BD_Precificacao`, compila por unidade (filtros da coluna A em
+  `stage2-unidades/config.json`) e cola nas planilhas destino.
 
 ## Estrutura
 
 ```
-config.json              obrasUrl, contratos, pasta-destino, timezone, minLinhasDados, seletores
-src/baixar.js            orquestrador (login -> baixar 1x -> retry + guard + enviar)
-src/gpm.js               Playwright: login, navegacao, 2 datas, multi-contrato, export "Detalhado", extracao
-src/drive.js             upload/update na pasta do Drive (service account) + auto-dedup
-src/util.js              funcoes puras (mes/ano, intervalo de datas D-1, contagem de linhas) — testadas
-lib/google.js            auth da service account + withRetry
-test/                    testes unitarios (node --test) das funcoes puras + extrairCsv
-tools/                   helpers (inspect, check-drive) — calibracao/ops
-.github/workflows/baixar.yml   testes + cron diario + botao manual + notificacao de falha
+config.json                    exportacao: obrasUrl, contratos, pasta-destino, timezone, seletores
+shared-config.json             precificacao: id da BD, aba, startRow, timezone (comum aos 2 stages)
+src/baixar.js                  exportacao: orquestrador (login -> baixar 1x -> retry + guard + enviar)
+src/gpm.js                     exportacao: Playwright (login, navegacao, 2 datas, multi-contrato, export, extracao)
+src/drive.js                   exportacao: upload/update na pasta do Drive (service account) + auto-dedup
+src/util.js                    exportacao: funcoes puras (mes/ano, intervalo D-1, contagem de linhas)
+stage1-gpm/compilar-gpm.js     precificacao stage1: CSVs do Drive -> BD_Precificacao + BANCO.csv
+stage2-unidades/compile.js     precificacao stage2: BD_Precificacao -> planilhas por unidade
+stage2-unidades/config.json    precificacao: abaDestino + alvos (unidade -> spreadsheet + filtros)
+lib/google.js                  auth da service account + helpers (stampBR, toNumber, withRetry)
+test/                          testes unitarios (node --test) dos dois robôs
+tools/                         helpers de calibracao/ops da exportacao (inspect, check-drive)
+.github/workflows/pipeline.yml testes + cron a cada 6h + botao manual + notificacao de falha
 ```
 
-Guards: `minLinhasDados` impede sobrescrever o arquivo do mes com CSV so-cabecalho
-(glitch do GPM). `drive.js` faz auto-dedup (manda copias extras do mesmo nome pra
-lixeira). `baixar.js` retenta a rodada 2x (GPM e flaky).
+## Secrets (GitHub → Settings → Secrets and variables → Actions)
 
-## Secrets (GitHub -> Settings -> Secrets and variables -> Actions)
-
-- `GOOGLE_CREDENTIALS` — JSON **inteiro** da key da service account. A SA precisa
-  de acesso **Editor** na pasta `Exporta_Obras` do Shared Drive
-  (`robo-api-python-google-drive@angelic-edition-484319-p0.iam.gserviceaccount.com`).
-- `GPM_USER` — usuario do GPM CE.
+- `GOOGLE_CREDENTIALS` — JSON **inteiro** da key da service account. A mesma SA
+  (`robo-api-python-google-drive@angelic-edition-484319-p0.iam.gserviceaccount.com`)
+  precisa de:
+  | Recurso | Acesso |
+  |---|---|
+  | Pasta `Exporta_Obras` (CSVs) | **Editor** (exportacao escreve, stage1 lê) |
+  | Pasta do `BANCO.csv` (`17Jyopo6qV7RDbD9QKEQSjx0TrjI5J-7b`) | Editor |
+  | Planilha `BD_Precificacao` | **Editor** (stage1 escreve, stage2 lê) |
+  | Planilhas destino por unidade | Editor |
+- `GPM_USER` — usuário do GPM CE.
 - `GPM_PASS` — senha do GPM CE.
 
 ## Rodar local (teste / calibracao)
 
 ```powershell
-cd C:\Users\sirte\Documents\GitHub\exportacao-obras-gpm-actions
+cd C:\Users\sirte\Documents\GitHub\exportacao-obras-gpm-actions_CE
 npm install
 npx playwright install chromium
 $env:GOOGLE_CREDENTIALS = Get-Content credentials.json -Raw
 $env:GPM_USER = "..."; $env:GPM_PASS = "..."
 
-# 1) Calibrar seletores contra o site real (abre o browser; logue na janela e
-#    clique Pesquisar pra ver o botao "Detalhado"):
-$env:HEADED = "1"; npm run inspect    # gera ./debug/*.html e *.png
+npm run pipeline      # exportacao -> stage1 -> stage2 (na ordem)
+# ou passo a passo:
+npm start             # so exportacao
+npm run stage1        # so precificacao stage1
+npm run stage2        # so precificacao stage2
 
-# 2) Teste sem mexer no Drive (baixa e extrai, NAO envia):
+# Teste da exportacao sem mexer no Drive:
 $env:DRY_RUN = "1"; $env:HEADED = "1"; npm start
-
-# 3) Rodada real:
-Remove-Item Env:DRY_RUN, Env:HEADED -ErrorAction SilentlyContinue; npm start
+# Calibrar seletores contra o site real:
+$env:HEADED = "1"; npm run inspect
 ```
 
-`credentials.json` esta no `.gitignore` — nunca commitar.
+`credentials.json` está no `.gitignore` — nunca commitar.
 
-## ⚠️ Calibracao dos seletores (faca antes do primeiro run de verdade)
+## Guards
 
-Os seletores de dentro da tela em `src/gpm.js`/`config.json` sao a melhor
-aproximacao a partir da Skill + repo irmao — **a tela Exportacao Dados Obras nao
-foi validada contra o DOM real**. Itens a confirmar:
+- **exportacao**: `minLinhasDados` impede sobrescrever o arquivo do mês com CSV
+  só-cabeçalho (glitch do GPM); busca vazia é skip OK; a rodada é retentada 2x
+  (GPM é flaky); `drive.js` faz auto-dedup.
+- **stage1** aborta (falha o run, não toca na BD) se: pasta sem CSV; algum CSV
+  falhar download/parse (`allowPartial=false`); nenhum registro válido; consolidado
+  abaixo de `minRows`; ou queda suspeita (linhas novas < 50% das atuais, com a BD
+  já ≥ `dropGuardFloor`). Queda legítima? Rode `FORCE=1 npm run stage1`.
 
-1. **`obrasUrl`** em `config.json` — a URL direta da tela (ou se precisa navegar
-   pelo menu). Rode `HEADED=1 npm run inspect` e veja se o iframe carrega a tela certa.
-2. **Botao "Detalhado"** (`selectors.exportarDetalhado`) — o inspect lista os
-   botoes de export (`exportLike`); confirme o seletor do verde "Detalhado".
-3. **Datas inicial/final** — o codigo acha os flatpickr por classe/placeholder;
-   se errar, preencha `selectors.dataServicoInicio`/`dataServicoFinal`.
-4. Rode `DRY_RUN=1 HEADED=1 npm start` e ajuste ate baixar o `.zip` certo (md5/linhas no log).
+## Retry
 
-Em falha, o codigo grava screenshot + HTML em `./debug` (o workflow sobe esses
-artefatos). Use-os pra calibrar.
-
-## Contratos
-
-Edite `config.json -> contratos`. Cada item: `{ "dropdown": "<texto exato no GPM>" }`
-(opcional `"search"` p/ forcar o token de filtro do Choices.js). Todos vao numa
-busca so -> um unico `mm.aaaa.csv`.
+- **exportacao**: retenta a rodada 2x (`src/baixar.js`).
+- **stage1/stage2**: chamadas a Drive/Sheets passam por `withRetry` (`lib/google.js`) —
+  backoff exponencial + jitter em erro transiente (429/5xx, reset/timeout), 5 tentativas.
 
 ## Cron
 
-`0 9 * * *` = diario 09:00 UTC (06:00 BRT). Ajuste em `.github/workflows/baixar.yml`.
-Rotina diaria: `inicial = dia 1 do mes`, `final = ontem`; o `mm.aaaa.csv` vai sendo
-sobrescrito ate virar o mes.
+`0 */6 * * *` = a cada 6h (UTC). Edite em `.github/workflows/pipeline.yml`. Cada
+rodada baixa o CSV do mês (`inicial = dia 1`, `final = ontem`) e já reprocessa a
+precificação em seguida.
 
 ## Limitacoes conhecidas
 
-- **Captcha / 2FA no login**: se o GPM exigir, o login automatico nao passa.
-- **DOM muda**: se a UI do GPM mudar, recalibre os seletores (passo acima).
-- **Virada de mes**: no dia 1, usa `inicial == final == 01` (intervalo de 1 dia).
+- **Captcha / 2FA no login** do GPM: o login automático não passa.
+- **DOM muda**: se a UI do GPM mudar, recalibre os seletores da exportação
+  (`HEADED=1 npm run inspect`, ajuste `config.json`/`src/gpm.js`).
+- **Virada de mês**: no dia 1, a exportação usa `inicial == final == 01`.
