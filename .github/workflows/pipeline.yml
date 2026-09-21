@@ -2,7 +2,9 @@ name: Pipeline Exportacao + Precificacao GPM
 
 on:
   schedule:
-    - cron: "0 */6 * * *"   # a cada 6h (UTC). Ajuste se quiser.
+    - cron: "20 */6 * * *"  # a cada 6h (UTC) no minuto 20. Minuto escalonado pra
+                            # nao coincidir com os outros robos CE, que dividem a
+                            # mesma conta do GPM (sessao concorrente derruba login).
   workflow_dispatch: {}      # botao manual na aba Actions
 
 permissions:
