@@ -132,3 +132,13 @@ test("compilar (stage2): nota vira Number e junta variacoes do mesmo codigo", ()
     ["JUAZEIRO DO NORTE", 8605054, "Serv A", 3, 30],
   ]);
 });
+
+test("compilar (stage2): atividade com espacos repetidos vira espaco simples e agrupa", () => {
+  const values = [
+    ["JUAZEIRO DO NORTE", "8561874_P0", "INSTALAÇÃO DE POSTE  DE BT E ESTRUTURA", "3", "30"],
+    ["JUAZEIRO DO NORTE", "8561874_P0", " INSTALAÇÃO DE POSTE DE BT E ESTRUTURA ", "1", "10"],
+  ];
+  assert.deepEqual(compilar(values, ["JUAZEIRO DO NORTE"]), [
+    ["JUAZEIRO DO NORTE", 8561874, "INSTALAÇÃO DE POSTE DE BT E ESTRUTURA", 4, 40],
+  ]);
+});

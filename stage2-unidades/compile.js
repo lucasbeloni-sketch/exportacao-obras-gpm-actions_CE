@@ -29,7 +29,9 @@ function compilar(values, filtros) {
     if (!filtros.includes(String(colA).trim())) continue;
 
     const nota = extrairNota(colB);
-    const cKey = String(colC ?? "").trim();
+    // Espacos repetidos viram 1: o SUMIFS das formulas da Carteira_Planejador nao casa
+    // texto com espaco duplo (ex.: "INSTALACAO DE POSTE  DE BT E ESTRUTURA" somava 0).
+    const cKey = String(colC ?? "").replace(/\s+/g, " ").trim();
     if (!nota || !cKey) continue;
 
     const key = `${cKey}||${nota}`;
