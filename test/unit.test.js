@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 
 const { toNumber } = require("../lib/google");
 const { sniffDelimiter, consolidar, buildCsv } = require("../stage1-gpm/compilar-gpm");
-const { compilar } = require("../stage2-unidades/compile");
+const { compilar, extrairNota } = require("../stage2-unidades/compile");
 
 test("toNumber: formatos pt-BR, en e bordas", () => {
   assert.equal(toNumber("1.234,56"), 1234.56);
@@ -96,7 +96,39 @@ test("compilar (stage2): filtra col A, agrupa por C+B[0..9], soma e ordena", () 
   ];
   const out = compilar(values, ["BAR - CCM", "BARREIRAS - STC"]);
   assert.deepEqual(out, [
-    ["BARREIRAS - STC", "111111111", "Serv B", 2, 2],   // ordena por b||c -> "111..." antes; col A = original
-    ["BAR - CCM", "123456789", "Serv A", 15, 150],
+    ["BARREIRAS - STC", 111111111, "Serv B", 2, 2],   // ordena por b||c -> "111..." antes; col A = original
+    ["BAR - CCM", 123456789, "Serv A", 15, 150],
+  ]);
+});
+
+test("consolidar: ignora linha de cabecalho dos CSVs", () => {
+  const idx = [0, 1, 2, 3, 4];
+  const rows = [
+    ["centro_servico", "cod_pep_obra", "des_atividade", "qtd_atividade", "valor_total"],
+    ["CT1", "7208192_P0", "A", "1", "1"],
+  ];
+  assert.deepEqual(consolidar(rows, idx), [["CT1", "7208192_P0", "A", 1, 1]]);
+});
+
+test("extrairNota (stage2): digitos iniciais, sem sufixo de fase", () => {
+  assert.equal(extrairNota("7208192_P0"), "7208192");
+  assert.equal(extrairNota("8605054 _P0"), "8605054");   // espaco digitado no GPM
+  assert.equal(extrairNota(" 8452528_P1 "), "8452528");
+  assert.equal(extrairNota(7208192), "7208192");          // ja numerico
+  assert.equal(extrairNota("123456789XYZ"), "123456789"); // cap 9 (legado)
+  assert.equal(extrairNota("B-100_P0"), "B-100_P0".substring(0, 9)); // sem digito inicial: legado
+  assert.equal(extrairNota(""), "");
+});
+
+test("compilar (stage2): nota vira Number e junta variacoes do mesmo codigo", () => {
+  const values = [
+    ["JUAZEIRO DO NORTE", "8605054_P0",  "Serv A", "1", "10"],
+    ["JUAZEIRO DO NORTE", "8605054 _P0", "Serv A", "2", "20"], // mesmo codigo c/ espaco -> soma
+    ["JUAZEIRO DO NORTE", "007_P0",      "Serv B", "1", "1"],  // zero a esquerda -> texto
+  ];
+  const out = compilar(values, ["JUAZEIRO DO NORTE"]);
+  assert.deepEqual(out, [
+    ["JUAZEIRO DO NORTE", "007", "Serv B", 1, 1],
+    ["JUAZEIRO DO NORTE", 8605054, "Serv A", 3, 30],
   ]);
 });

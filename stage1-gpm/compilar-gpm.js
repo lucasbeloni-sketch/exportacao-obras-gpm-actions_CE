@@ -56,6 +56,8 @@ function consolidar(rows, idx) {
     const centro = String(row[idx[0]] ?? "").trim();
     const cod = String(row[idx[1]] ?? "").trim().toUpperCase();
     if (!cod) continue;
+    // Linha de cabecalho de cada CSV (o parse le sem columns) — nao e dado.
+    if (cod === "COD_PEP_OBRA") continue;
     const des = String(row[idx[2]] ?? "").trim();
 
     const key = [centro, cod, des].join(SEP);

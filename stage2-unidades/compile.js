@@ -4,26 +4,43 @@ const { google } = require("googleapis");
 const { getAuthClient, stampBR, toNumber, withRetry } = require("../lib/google");
 const shared = require("../shared-config.json");
 
-// Agrupa por (C + B[0..9]) somando D e E. Ordena por B||C. Funcao pura.
+// Nota a partir do cod_pep_obra: digitos iniciais (max 9), descartando o
+// sufixo de fase e qualquer lixo depois ("7208192_P0" -> "7208192",
+// "8605054 _P0" -> "8605054"). Sem digitos no inicio: cai no legado (9 chars).
+function extrairNota(cod) {
+  const s = String(cod ?? "").trim();
+  const m = s.match(/^(\d+)/);
+  return m ? m[1].substring(0, 9) : s.substring(0, 9);
+}
+
+// Nota so de digitos sem zero a esquerda vira Number (nao depende da
+// conversao automatica do USER_ENTERED); senao fica texto.
+function notaCell(nota) {
+  if (!/^\d+$/.test(nota)) return nota;
+  const n = Number(nota);
+  return Number.isSafeInteger(n) && String(n) === nota ? n : nota;
+}
+
+// Agrupa por (C + Nota) somando D e E. Ordena por Nota||C. Funcao pura.
 function compilar(values, filtros) {
   const map = new Map();
   for (const row of values) {
     const [colA, colB, colC, colD, colE] = row;
     if (!filtros.includes(String(colA).trim())) continue;
 
-    const b9 = String(colB ?? "").trim().substring(0, 9);
+    const nota = extrairNota(colB);
     const cKey = String(colC ?? "").trim();
-    if (!b9 || !cKey) continue;
+    if (!nota || !cKey) continue;
 
-    const key = `${cKey}||${b9}`;
-    if (!map.has(key)) map.set(key, { a: colA, b: b9, c: cKey, sumD: 0, sumE: 0 });
+    const key = `${cKey}||${nota}`;
+    if (!map.has(key)) map.set(key, { a: colA, b: nota, c: cKey, sumD: 0, sumE: 0 });
     const acc = map.get(key);
     acc.sumD += toNumber(colD);
     acc.sumE += toNumber(colE);
   }
   return Array.from(map.values())
     .sort((r1, r2) => (r1.b + "||" + r1.c).localeCompare(r2.b + "||" + r2.c))
-    .map((r) => [r.a, r.b, r.c, r.sumD, r.sumE]);
+    .map((r) => [r.a, notaCell(r.b), r.c, r.sumD, r.sumE]);
 }
 
 async function main() {
@@ -89,7 +106,7 @@ async function main() {
   }
 }
 
-module.exports = { compilar };
+module.exports = { compilar, extrairNota };
 
 if (require.main === module) {
   main().catch((e) => { console.error(e); process.exit(1); });
