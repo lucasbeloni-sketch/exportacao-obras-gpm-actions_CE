@@ -362,8 +362,10 @@ async function exportarDetalhado(page, frame, cfg) {
   if (!download) throw new Error("Export sem objeto de download (popup pode ter fechado).");
 
   const sug = download.suggestedFilename();
-  fs.mkdirSync(DEBUG_DIR, { recursive: true });
-  const destino = path.join(DEBUG_DIR, `ultimo-download-${sug || "arquivo"}`);
+  // Fora de debug/: debug/ sobe como artefato do run e o repo e publico.
+  const dlDir = path.join(process.cwd(), "downloads");
+  fs.mkdirSync(dlDir, { recursive: true });
+  const destino = path.join(dlDir, `ultimo-download-${sug || "arquivo"}`);
   await download.saveAs(destino);
   console.log(`[gpm] download recebido: "${sug}" -> ${destino}`);
   return destino;
