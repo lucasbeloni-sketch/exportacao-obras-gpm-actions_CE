@@ -8,6 +8,8 @@
   "timezone": "America/Sao_Paulo",
   "zipPattern": "exporta_dados_obras_detalhado",
   "minLinhasDados": 1,
+  "_comentario_periodo": "Todo run baixa o mes anterior fechado (01 ao ultimo dia) + o mes vigente (01 a ontem). false = so o vigente.",
+  "incluirMesAnterior": true,
 
   "_comentario_export": "Obras exporta clicando no botao verde 'Detalhado' (NAO CSV/Atividades/Materiais/Nao Conformidades/Imprimir). Baixa zip exporta_dados_obras_detalhado_<user>_<aaaa-mm-dd-hh-mm>.zip. O codigo arma listener de download (page + popup) e clica. Se virar form-submit p/ endpoint (como a Consulta), preencha exportAction/exportFormId.",
   "exportButtonText": "Detalhado",

@@ -5,7 +5,12 @@ on:
     - cron: "20 */6 * * *"  # a cada 6h (UTC) no minuto 20. Minuto escalonado pra
                             # nao coincidir com os outros robos CE, que dividem a
                             # mesma conta do GPM (sessao concorrente derruba login).
-  workflow_dispatch: {}      # botao manual na aba Actions
+  workflow_dispatch:         # botao manual na aba Actions
+    inputs:
+      dry_run:
+        description: "Teste: baixa os 2 meses mas NAO envia ao Drive e NAO roda a Precificacao"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,22 +40,25 @@ jobs:
       - name: Install Chromium (Playwright)
         run: npx playwright install --with-deps chromium
 
-      # 1) Exportacao: login no GPM -> baixa a Exportacao Dados Obras -> sobe mm.aaaa.csv na pasta Exporta_Obras do Drive.
+      # 1) Exportacao: login no GPM -> baixa a Exportacao Dados Obras do mes anterior (01 ao ultimo dia) e do vigente (01 a ontem) -> sobe um mm.aaaa.csv de cada na pasta Exporta_Obras do Drive.
       - name: Exportacao - baixa CSV e envia ao Drive
         run: npm start
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
           GPM_USER: ${{ secrets.GPM_USER }}
           GPM_PASS: ${{ secrets.GPM_PASS }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
 
       # 2) Precificacao stage1: le os CSVs de Exporta_Obras -> consolida -> BD_Precificacao + BANCO.csv. So roda se a exportacao passou.
       - name: Precificacao stage1 - consolida GPM
+        if: ${{ !inputs.dry_run }}
         run: npm run stage1
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}
 
       # 3) Precificacao stage2: BD_Precificacao -> distribui nas planilhas por unidade. So roda se o stage1 passou.
       - name: Precificacao stage2 - distribui por unidade
+        if: ${{ !inputs.dry_run }}
         run: npm run stage2
         env:
           GOOGLE_CREDENTIALS: ${{ secrets.GOOGLE_CREDENTIALS }}

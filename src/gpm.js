@@ -404,8 +404,9 @@ function extrairCsv(arqPath) {
 
 // Rotina completa: abre a tela, seta as duas datas, seleciona TODOS os
 // contratos, pesquisa, exporta o "Detalhado" e extrai. UM unico arquivo.
-async function baixarObras(page, cfg, mesAno) {
-  const { inicial, final } = intervaloObras(cfg.timezone);
+// periodo = { inicial, final, mesAno } (util.periodosObras).
+async function baixarObras(page, cfg, periodo) {
+  const { inicial, final, mesAno } = periodo;
   console.log(`\n=== Exportacao Dados Obras | Data Servico ${fmtBR(inicial)} a ${fmtBR(final)} | ${cfg.contratos.length} contrato(s) ===`);
   const frame = await abrirExportacao(page, cfg);
   await setData(frame, cfg, "inicial", inicial);

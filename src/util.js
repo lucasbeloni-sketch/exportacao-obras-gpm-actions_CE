@@ -36,6 +36,25 @@ function intervaloObras(tz, now = new Date()) {
   return { inicial, final };
 }
 
+// Periodos de cada run (decisao do usuario 11/12/2026): mes ANTERIOR fechado
+// (dia 1 ao ultimo dia) + mes VIGENTE (intervaloObras: dia 1 a ontem; no dia 1,
+// 01 a 01). O anterior e refeito sempre: fecha o ultimo dia do mes (que o D-1
+// nunca pegava) e pega o que muda depois da virada.
+// Devolve [{ inicial, final, mesAno }], anterior primeiro.
+function periodosObras(tz, incluirAnterior = true, now = new Date()) {
+  const hoje = partesData(tz, now);
+  const mm = (p) => `${String(p.mes).padStart(2, "0")}.${p.ano}`;
+  const out = [];
+  if (incluirAnterior) {
+    const a = hoje.mes === 1 ? { ano: hoje.ano - 1, mes: 12 } : { ano: hoje.ano, mes: hoje.mes - 1 };
+    const ultimo = new Date(Date.UTC(a.ano, a.mes, 0)).getUTCDate();
+    out.push({ inicial: { ...a, dia: 1 }, final: { ...a, dia: ultimo }, mesAno: mm(a) });
+  }
+  const v = intervaloObras(tz, now);
+  out.push({ ...v, mesAno: mm(v.inicial) });
+  return out;
+}
+
 // "dd/mm/aaaa" de uma parte {ano,mes,dia} (so p/ log/diagnostico).
 function fmtBR({ ano, mes, dia }) {
   return `${String(dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
@@ -49,4 +68,4 @@ function contarLinhasDados(buffer) {
   return Math.max(0, linhas.length - 1);
 }
 
-module.exports = { partesData, anoMesVigente, mesAnoVigente, intervaloObras, fmtBR, contarLinhasDados };
+module.exports = { partesData, anoMesVigente, mesAnoVigente, intervaloObras, periodosObras, fmtBR, contarLinhasDados };

@@ -106,12 +106,17 @@ $env:HEADED = "1"; npm run inspect
 ## Cron
 
 `0 */6 * * *` = a cada 6h (UTC). Edite em `.github/workflows/pipeline.yml`. Cada
-rodada baixa o CSV do mês (`inicial = dia 1`, `final = ontem`) e já reprocessa a
-precificação em seguida.
+rodada baixa **2 arquivos** (decisão de 11/12/2026): o mês anterior fechado
+(`01` ao último dia) e o mês vigente (`inicial = dia 1`, `final = ontem`), e já
+reprocessa a precificação em seguida. Refazer o mês anterior fecha o último dia
+do mês (que o D-1 nunca pegava) e pega o que muda depois da virada.
+`config.json -> incluirMesAnterior: false` volta ao só-vigente. Teste: Run
+workflow com `dry_run` (baixa, não envia, não roda a precificação).
 
 ## Limitacoes conhecidas
 
 - **Captcha / 2FA no login** do GPM: o login automático não passa.
 - **DOM muda**: se a UI do GPM mudar, recalibre os seletores da exportação
   (`HEADED=1 npm run inspect`, ajuste `config.json`/`src/gpm.js`).
-- **Virada de mês**: no dia 1, a exportação usa `inicial == final == 01`.
+- **Virada de mês**: no dia 1, o mês vigente usa `inicial == final == 01`; o mês
+  anterior sai inteiro no mesmo run.
